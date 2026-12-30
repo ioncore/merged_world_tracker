@@ -63,10 +63,11 @@ import {
 import { restoreLifecycleHistorySnapshot, restoreEvidenceBoundariesSnapshot,
     restoreNpcControlWatermarksSnapshot, reapplyUserLifecycleTransitions } from './lifecycle.js';
 
-import { applyIntentionsInjection } from './injection.js';
+import { applyIntentionsInjection, scopeIntentionsToSpeaker } from './injection.js';
+import { unifyGroupNpcNames } from './group_names.js';
 
 import {
-    renderContent, renderAllThoughtBlocks, clearAllThoughtBlocks,
+    renderContent, refreshPanel, renderAllThoughtBlocks, clearAllThoughtBlocks,
     renderThoughtBlockForMessage,
 } from './render.js';
 
@@ -170,7 +171,7 @@ export function render() {
     return '<div id="mwt-int-content"></div>';
 }
 
-export { applyIntentionsInjection };
+export { applyIntentionsInjection, scopeIntentionsToSpeaker };
 
 export function getModuleRender() { return render; }
 
@@ -365,6 +366,7 @@ async function generateForCurrentMessage(targetKey, { force = false, trigger = T
         // (Manual panel edits made mid-generation still survive rollback —
         // restoreLedgerSnapshot preserves manual entries and user-edited
         // fields regardless of what the snapshot contains.)
+        unifyGroupNpcNames();
         const preTurnLedgerSnapshot = JSON.parse(JSON.stringify(getLedger()));
 
         // §20: Dormant poll (lazy wake). Runs BEFORE the main call so woken
@@ -560,6 +562,7 @@ async function generateForCurrentMessage(targetKey, { force = false, trigger = T
         // thoughts-only generation never replaces stored intentions evidence.
         completeIntentionsGenerationCapture({ ledgerAfter: getLedger() });
         state.isGenerating = false;
+        refreshPanel();
         document.dispatchEvent(new CustomEvent('mwt:busy-changed'));
     }
 }
@@ -782,6 +785,7 @@ export async function onMessageDeleted(deletedIndex) {
 
     applyIntentionsInjection();
     renderAllThoughtBlocks();
+    refreshPanel();
 }
 
 /**
@@ -839,6 +843,7 @@ function invalidateAndMaybeRegenerate(msgIdx, eventName) {
 
     applyIntentionsInjection();
     renderAllThoughtBlocks();
+    refreshPanel();
 
     // Re-generate only when the last chat message was affected — editing an
     // older message shouldn't spend an API call re-reading the same scene.

@@ -641,9 +641,19 @@ console.log(`[MWT] Generation-depth terminal event: ${depthTerminalEvent}`);
 // reply, before collecting extension prompts. Never resolve ambient time in the
 // early event.
 globalThis.mwtAmbientGenerationInterceptor = (...args) => {
+    // First: a failure below must never leave another group member's plans in place.
+    Interiority.scopeIntentionsToSpeaker();
     Ambient.generationInterceptor(...args);
     Calendar.generationInterceptor(...args);
 };
+
+// Group chats: other NPCs' dossiers leave the lorebook scan. Deliberately not
+// gated by the module or panic switches: the book keeps injecting without them.
+if (eventSource && event_types?.WORLDINFO_ENTRIES_LOADED) {
+    eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, Knowledge.scopeLoreToSpeaker);
+} else {
+    console.warn('[MWT] This SillyTavern has no WORLDINFO_ENTRIES_LOADED event — in group chats Knowledge dossiers can reach other characters.');
+}
 
 onAnyEvent(['GENERATION_STARTED'], (type, options, dryRun) => {
     Ambient.prepareGeneration(type, options, dryRun);

@@ -8,7 +8,7 @@
  */
 
 import {
-    escapeHtml,
+    escapeHtml, getContextSafe,
     renderApiSettingsFields, readApiSettingsValues, wireApiSettingsFields,
     renderConnectionProfileSelect,
 } from '../core/index.js';
@@ -30,6 +30,8 @@ import {
     DORMANT_POLL_INTERVAL, getDormantPollInterval,
 } from './data.js';
 import { INTENTION_PRIORITIES } from './schema.js';
+import { getGroupSpeaker } from '../core/group_speaker.js';
+import { groupNpcName } from './group_names.js';
 import { MAX_INJECTED_INTENTIONS, selectInjectedIntentions } from './prompts.js';
 
 /**
@@ -38,6 +40,8 @@ import { MAX_INJECTED_INTENTIONS, selectInjectedIntentions } from './prompts.js'
  * act on it, never inside the prompt.
  */
 function renderInjectionCapNote(ledger) {
+    // In a group chat the limit counts one member's own plans, not the ledger.
+    if (getGroupSpeaker(getContextSafe())) return '';
     const { kept, omitted } = selectInjectedIntentions(ledger);
     if (omitted === 0) return '';
     return `<p class="mwt-int-cap-note" role="note" style="color:var(--mwt-warning);font-size:12px;margin-bottom:8px">
@@ -95,7 +99,7 @@ export function renderContent() {
             <details id="mwt-int-active-intentions" class="mwt-int-disclosure" open>
                 <summary><span aria-hidden="true">📋</span> Active Intentions (${ledger.filter(e => e.status !== 'dormant').length})</summary>
                 <p style="color:var(--mwt-text-dim);font-size:12px;margin-bottom:8px">
-                    Persistent NPC intentions injected into the narrator prompt. These are hidden plans that surface only as NPC actions when their trigger condition is met. Click ✎ to edit an intention if the story changes its context.
+                    Persistent NPC intentions injected into the narrator prompt (in a group chat, only into the prompt of the NPC who owns them). These are hidden plans that surface only as NPC actions when their trigger condition is met. Click ✎ to edit an intention if the story changes its context.
                 </p>
                 ${renderInjectionCapNote(ledger)}
                 <div id="mwt-int-ledger-list" class="mwt-int-ledger-list">
@@ -185,6 +189,46 @@ export function renderContent() {
     }
 
     wireEvents(el);
+}
+
+/**
+ * Whether a rebuild of the tab would throw away something the user is doing:
+ * an open add or edit form, the open settings panel, or a field in use.
+ * @param {HTMLElement} el
+ * @returns {boolean}
+ */
+function isPanelInUse(el) {
+    if (el.querySelector('.mwt-int-edit-form')) return true;
+    const settingsPanel = el.querySelector('#mwt-int-settings-panel');
+    if (settingsPanel && settingsPanel.style.display !== 'none') return true;
+    if (el.querySelector('#mwt-int-controls-add-name')?.value) return true;
+    const focused = document.activeElement;
+    return Boolean(focused && el.contains(focused) && focused.matches('input, textarea, select'));
+}
+
+/**
+ * Redraw the open tab after the engine, not the user, changed the store: a
+ * generation or a rollback. Without this the panel kept its old list until the
+ * next click. While the user is editing it does nothing: closing the form
+ * redraws the tab anyway.
+ */
+export function refreshPanel() {
+    const el = getContentEl();
+    if (!el?.querySelector('.mwt-interiority-tab') || isPanelInUse(el)) return;
+
+    const oldStatus = el.querySelector('#mwt-int-status');
+    const status = { text: oldStatus?.textContent || '', className: oldStatus?.className };
+    const focused = document.activeElement;
+    const focusedId = focused && el.contains(focused) ? focused.id : '';
+
+    renderContent();
+
+    const newStatus = el.querySelector('#mwt-int-status');
+    if (newStatus && status.text) {
+        newStatus.textContent = status.text;
+        newStatus.className = status.className;
+    }
+    if (focusedId) el.querySelector(`#${CSS.escape(focusedId)}`)?.focus();
 }
 
 /**
@@ -1318,7 +1362,7 @@ function handleInlineAddSave() {
     const container = getContentEl()?.querySelector('#mwt-int-add-form-container');
     if (!container) return;
 
-    const npc = container.querySelector('.mwt-int-add-npc')?.value?.trim() || '';
+    const npc = groupNpcName(container.querySelector('.mwt-int-add-npc')?.value);
     const action = container.querySelector('.mwt-int-add-action')?.value?.trim() || '';
     const trigger = container.querySelector('.mwt-int-add-trigger')?.value?.trim() || '';
 

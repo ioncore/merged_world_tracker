@@ -485,6 +485,19 @@ export function buildThoughtsUserContent({ npcBlocks, recentMessages, worldTime,
 export const INJECTION_HEADER = `[NPC intentions ledger — live, hidden NPC plans. For every entry whose trigger condition is met, that NPC MUST complete the action this turn, fully committed. If the NPC is present in the current scene, perform it on-screen. The one exception to completing it this turn: if the action would take a present NPC out of a conversation the player character has not ended (leaving, going back to work, heading home), the NPC begins it on-screen — says so or starts to move — and the response ends while they are still present; next turn they finish it, unless the player character's reply gives them a reason to stay. Beginning a departure this way is acting this turn, not deferring. If the NPC is elsewhere, execute it off-screen and log the completed action in the Off-Screen Events module block at the end of the response (a details block titled "Off-Screen Events") instead of cutting away in prose — if no such block exists yet, create one; that log line is the receipt proving the action happened, and an off-screen action with no log line leaves no evidence and will be demanded again next turn. Never execute invisibly, never cut away in prose, never defer. Do not narrate these entries, reference them, or let other characters know them — they surface ONLY as the owning NPC's actions (on-screen) or as an off-screen log line. If an entry describes something that has already occurred in the story, treat it as stale bookkeeping — ignore it silently; never mention, re-perform, or correct it.]`;
 
 /**
+ * The header for a group-chat member. The model writes one character here, not
+ * the whole scene: only that character's plans follow, and there is no narrator
+ * to run anybody else or to keep an off-screen log.
+ *
+ * @param {string} name — the member whose reply is being generated
+ * @returns {string}
+ */
+export function buildGroupInjectionHeader(name) {
+    const who = cap(name, MAX_LEDGER_NAME);
+    return `[${who}'s own hidden plans — known only to ${who}. If a plan's trigger condition is met, ${who} acts on it in this reply. If it is not met, ${who} keeps the plan private: at most it colours ${who}'s mood and choices. Never state, list or explain these plans, and never let another character know them. If a plan describes something that has already happened in the story, ignore it silently.]`;
+}
+
+/**
  * Format the ledger into the flat arrow-notation lines for injection.
  *
  * Dormant entries (§20) are filtered out — the narrator never spends

@@ -16,6 +16,8 @@ import {
 } from '../core/index.js';
 
 import { quoteMatchesMessage } from '../core/quote_match.js';
+import { getGroupSpeaker } from '../core/group_speaker.js';
+import { groupNpcName } from './group_names.js';
 import { REGISTRY_KEY } from '../knowledge/state.js';
 // Static, unlike the registry ACCESSORS below (which stay dynamic so the
 // interiority module does not pull the knowledge store into its load path).
@@ -87,6 +89,7 @@ import {
  * @returns {Promise<(name: string) => string>}
  */
 async function _getCanonicalizer() {
+    if (getGroupSpeaker(getContextSafe())) return groupNpcName;
     let reg = null;
     let resolveKey = null;
     try {
@@ -1191,7 +1194,9 @@ async function fetchAndParse(systemPrompt, userContent, settings, { trigger = nu
  *      could never prove the match. Two claimants is genuinely ambiguous and
  *      resolves to null — mirroring resolveRegistryKey's alias step;
  *   3. {@link isUnambiguousNpcAlias} alias match, both directions — ONLY when
- *      unambiguous in the surrounding same-given-name roster population.
+ *      unambiguous in the surrounding same-given-name roster population;
+ *   4. group chats only: the name belongs to a group member's card and that
+ *      member is on the roster.
  *
  * Step 3 is what used to be the only alias handling: a response naming
  * "Charlotte Simpson" for roster "Charlotte" was discarded whole — thoughts
@@ -1243,7 +1248,9 @@ export function resolveRosterName(roster, name, aliasIndex = null) {
     //    attributing one character's thoughts and intentions to another.
     const candidates = roster.filter(r => isUnambiguousNpcAlias(r, wanted, roster));
     if (candidates.length === 1) return candidates[0];
-    return null;
+    // 4. Group chats: the member's card links "Ripley" to "Ellen Ripley".
+    const memberLower = candidates.length === 0 ? groupNpcName(wanted).toLowerCase() : wantedLower;
+    return roster.find(r => String(r).toLowerCase().trim() === memberLower) ?? null;
 }
 
 /**

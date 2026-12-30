@@ -11,8 +11,9 @@
  */
 
 import {
-    applyExtensionPromptInjection, getGlobalSettings, injectionAllowed,
+    applyExtensionPromptInjection, getContextSafe, getGlobalSettings, injectionAllowed,
 } from '../core/index.js';
+import { belongsToSpeaker, getGroupSpeaker } from '../core/group_speaker.js';
 // Part 6 injection pause guard. Direct import (not the barrel) so the REAL
 // pause singleton is read even under the test barrel→stub alias.
 import { isStorePausedForCurrentScope } from '../core/schema_status.js';
@@ -20,7 +21,7 @@ import { isStorePausedForCurrentScope } from '../core/schema_status.js';
 // lifecycle.js.
 import { record } from '../core/diagnostics.js';
 
-import { INJECTION_HEADER, formatLedgerForInjection, selectInjectedIntentions } from './prompts.js';
+import { INJECTION_HEADER, buildGroupInjectionHeader, formatLedgerForInjection, selectInjectedIntentions } from './prompts.js';
 import { INJECTION_KEY, INJECTION_TAG, getLedger, getInteriorityData, getActiveLedger, getDormantLedger } from './data.js';
 
 /** Last omitted count reported to diagnostics (see applyIntentionsInjection). */
@@ -62,7 +63,9 @@ export function resolveInjectionPlacement() {
  * Apply (or clear) the NPC intentions injection.
  *
  * Called after each turn's interiority generation, on CHAT_CHANGED, and
- * when the module is toggled on/off.
+ * when the module is toggled on/off. In a group chat also before every
+ * request (scopeIntentionsToSpeaker): each member gets only their own plans,
+ * and nobody's while no member is speaking.
  *
  * Dormant entries (§20) are filtered out by formatLedgerForInjection — the
  * narrator never spends attention on a trigger that cannot be met yet.
@@ -93,9 +96,11 @@ export function applyIntentionsInjection() {
     const enabled = data.enabled !== false && injectionAllowed('Interiority');
     const globalSettings = getGlobalSettings();
 
-    const ledger = getLedger();
-    const activeCount = getActiveLedger().length;
-    const dormantCount = getDormantLedger().length;
+    const speaker = getGroupSpeaker(getContextSafe());
+    const everyone = getLedger();
+    const ledger = speaker ? selectSpeakerLedger(everyone, speaker) : everyone;
+    const activeCount = speaker ? ledger.filter(e => e.status !== 'dormant').length : getActiveLedger().length;
+    const dormantCount = speaker ? ledger.length - activeCount : getDormantLedger().length;
     const body = formatLedgerForInjection(ledger);
 
     // Placement comes fully resolved from resolveInjectionPlacement() (Phase 9)
@@ -104,7 +109,7 @@ export function applyIntentionsInjection() {
 
     applyExtensionPromptInjection({
         key: INJECTION_KEY,
-        header: INJECTION_HEADER,
+        header: speaker ? buildGroupInjectionHeader(speaker.name) : INJECTION_HEADER,
         body,
         enabled: enabled && !!body,
         fallbackDepth: placement.depth.value,
@@ -130,6 +135,31 @@ export function applyIntentionsInjection() {
             });
         }
     }
+    const speakerNote = speaker ? ` (group chat: only ${speaker.name ? `${speaker.name}'s own` : 'the speaker\'s own, nobody is speaking'})` : '';
     const cappedNote = omitted > 0 ? ` (${omitted} over the narrator cap, not injected)` : '';
-    console.log(`[MWT:Interiority] Injection ${enabled && body ? 'applied' : 'cleared'} — ${activeCount} active of ${ledger.length} ledger entries${dormantNote}${cappedNote}, depth ${placement.depth.value}.`);
+    console.log(`[MWT:Interiority] Injection ${enabled && body ? 'applied' : 'cleared'} — ${activeCount} active of ${ledger.length} ledger entries${dormantNote}${cappedNote}${speakerNote}, depth ${placement.depth.value}.`);
+}
+
+/** The plans that belong to one group member; none when the speaker is unknown. */
+export function selectSpeakerLedger(ledger, speaker) {
+    const names = ledger.map(entry => entry.npc);
+    return ledger.filter(entry => belongsToSpeaker(entry.npc, speaker, names));
+}
+
+/**
+ * Re-point the injection at whoever is about to speak. SillyTavern calls the
+ * root interceptor right before it collects extension prompts, when the drafted
+ * member is already the active character. Solo chats keep what is registered.
+ *
+ * On any failure the slot is cleared: what it holds may be the plans of the
+ * member who spoke last.
+ */
+export function scopeIntentionsToSpeaker() {
+    if (!getGroupSpeaker(getContextSafe())) return;
+    try {
+        applyIntentionsInjection();
+    } catch (err) {
+        console.error('[MWT:Interiority] Could not select the speaker\'s plans — none are injected for this reply.', err);
+        applyExtensionPromptInjection({ key: INJECTION_KEY, header: '', body: '', enabled: false, fallbackDepth: 1 });
+    }
 }

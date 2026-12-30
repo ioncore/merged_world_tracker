@@ -614,6 +614,45 @@ export function updateLedgerEntry(id, patch) {
     return _commitLedgerEntry(data, id);
 }
 
+/**
+ * Move intentions, deletions and per-NPC controls to the name `rename` returns.
+ *
+ * Not a user edit: entries keep their author, so a swipe still rolls engine
+ * entries back. Controls of two spellings are merged, and a restriction set on
+ * either one stays on: losing it could send a withheld dossier.
+ *
+ * @param {(name: string) => string} rename
+ */
+export function renameNpcs(rename) {
+    const data = getInteriorityData();
+    let changed = false;
+    for (const entry of data.ledger) {
+        const name = rename(entry.npc);
+        if (name === entry.npc) continue;
+        entry.npc = name;
+        changed = true;
+    }
+    for (const deleted of data.deletedIntentions) {
+        const name = _normIntent(rename(deleted.displayNpc || deleted.npc));
+        if (name === deleted.npc) continue;
+        deleted.npc = name;
+        changed = true;
+    }
+    for (const [key, control] of Object.entries(data.npcControls)) {
+        const name = _normIntent(rename(key));
+        if (name === key) continue;
+        const kept = data.npcControls[name] ?? {};
+        data.npcControls[name] = {
+            ...control, ...kept,
+            privacyExcluded: control.privacyExcluded === true || kept.privacyExcluded === true,
+            pauseNewProposals: control.pauseNewProposals === true || kept.pauseNewProposals === true,
+        };
+        delete data.npcControls[key];
+        changed = true;
+    }
+    if (changed) saveInteriorityData(data);
+}
+
 /** Fields the user can edit from the panel — the ones their edit owns. */
 const USER_EDITED_FIELDS = ['npc', 'action', 'trigger', 'since', 'originalAction', 'originalTrigger',
     // Lifecycle v2 (spec §1): user-set priority and expiry settings survive a

@@ -11,7 +11,8 @@
  * which `hydrateCurrentBooks()` fills on chat change.
  */
 
-import { getChat } from '../core/index.js';
+import { getChat, getContextSafe } from '../core/index.js';
+import { belongsToSpeaker, findGroupMember } from '../core/group_speaker.js';
 
 import { getLorebookName, getStateLorebookName } from './scope.js';
 import { readField, writeField } from './store.js';
@@ -145,6 +146,9 @@ export function normalizeRegistryName(name) {
  *      resolves; more than one is genuinely ambiguous and fails closed
  *   4. {@link isUnambiguousNpcAlias} alias match, both directions — but ONLY
  *      when unambiguous in the context of every same-given-name registry key
+ *   5. group chats only: both names belong to the same group member's card.
+ *      The cards settle what spelling alone cannot: "Ripley" is a surname, so
+ *      step 4 never links it to "Ellen Ripley"
  *
  * Step 3 is the user-authored form of "these spellings are one entity" — it
  * resolves titles and nicknames ("The Vixen") the heuristic could never prove.
@@ -216,8 +220,13 @@ export function resolveRegistryKey(reg, name) {
             `${candidates.join(', ')}. Using no entry rather than risk exposing another ` +
             `character's dossier. Rename one to disambiguate.`
         );
+        return null;
     }
-    return null;
+
+    // 5. Group chats: the member's card links the two spellings.
+    const member = findGroupMember(getContextSafe(), name, keys);
+    const owned = member ? keys.filter(key => belongsToSpeaker(key, member, keys)) : [];
+    return owned.length === 1 ? owned[0] : null;
 }
 
 /**

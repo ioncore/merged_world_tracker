@@ -22,6 +22,7 @@ import { loadEntryContent, loadStateTrackerEntry, runScan, runStateUpdate, queue
 
 // Startup (root index.js) runs this once per page load, after a delay.
 export { compactStoredHistories } from './lorebook.js';
+export { scopeLoreToSpeaker } from './group_lore.js';
 import { registerSafeCharacterContextProvider } from '../core/index.js';
 import { buildPlannerCharacterContext, buildPlannerAuthorContext, listPlannerCharacterCandidates, resolvePlannerCharacterEntities } from './planner_context.js';
 import { buildStagingItems, mergeScanResults } from './staging.js';

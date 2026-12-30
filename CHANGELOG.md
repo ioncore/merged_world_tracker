@@ -12,6 +12,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **v1.4.23** onward are written as releases happen. For commit-level detail,
 > browse `git log` or the GitHub compare links at the bottom of this file.
 
+## [Unreleased] — USCSS Harbinger fork
+
+### Changed
+
+- **👥 Group chats keep private records private.** Every group member has a
+  prompt of their own, but the whole intentions ledger was injected into all of
+  them, and a dossier opened by keyword for whoever was speaking. Each member
+  now receives only their own intentions (with a header written for one
+  character instead of a narrator) and only their own Knowledge and NPC
+  Profiles entries. An unknown speaker, an ambiguous name, or an NPC without a
+  card in the group gets nothing. Solo chats are unchanged.
+- **👥 A group member's own dossier is always in their prompt.** It used to need
+  its keyword in the last few messages, which rarely name the next speaker in
+  full. The saved entry keeps its own activation setting.
+
+### Fixed
+
+- **👥 One group member is one NPC.** "Ripley" and "Ellen Ripley" got separate
+  requests, plans, and dossiers, because a surname never matched a full name.
+  The member's card now links them, unless the name could mean somebody else.
+  Plans, deletions, and per-NPC controls stored under the other spelling move
+  to the shared name on the next Interiority run.
+- **📚 A new Knowledge book can be selected right away** instead of after a page
+  reload: SillyTavern's lorebook lists are refreshed once it is saved.
+- **🔄 The Interiority tab shows new plans as soon as they are saved.** The open
+  tab kept its old list after a generation, a swipe, or a deleted message. It
+  now redraws, unless a form, the settings, or a field in it is in use.
+
 ## [2.22.1]
 
 ### Fixed

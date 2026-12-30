@@ -1266,7 +1266,30 @@ export function markStoreClean(bookName) {
  */
 export async function saveBookNow(wi$, bookName, wi) {
     await wi$.saveWorldInfo(bookName, wi, true);
+    await listNewBook(wi$, bookName);
     refreshWorldInfoEditor(wi$, bookName);
+}
+
+/** Books already announced on this page; the refresh re-reads all of ST's settings. */
+const _listedBooks = new Set();
+
+/**
+ * Put a book that this save created into ST's own lorebook lists.
+ *
+ * ST answers a request for a missing book with an empty one, so callers never
+ * reach createNewWorldInfo(), which is what refreshes those lists. Without this
+ * the new book could not be selected before the page was reloaded.
+ */
+async function listNewBook(wi$, bookName) {
+    if (typeof wi$?.updateWorldInfoList !== 'function' || !Array.isArray(wi$.world_names)) return;
+    if (_listedBooks.has(bookName) || wi$.world_names.includes(bookName)) return;
+    _listedBooks.add(bookName);
+    try {
+        await wi$.updateWorldInfoList();
+    } catch (err) {
+        // Display refresh only — the save itself already succeeded.
+        console.warn('[MWT:Knowledge] Could not refresh the lorebook list — reload the page to see the new book:', err?.message || err);
+    }
 }
 
 /**

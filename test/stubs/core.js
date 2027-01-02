@@ -209,24 +209,27 @@ export function getRecentMessageLines({
     excludeLast = 0,
     stableHistory = false,
     preserveSlots = false,
+    heard = null,
+    label = null,
 } = {}) {
     const end = stableHistory ? getStableHistoryEnd(_chat) : Math.max(0, _chat.length - excludeLast);
-    let slice = _chat.slice(Math.max(0, end - maxMessages), end);
+    const start = Math.max(0, end - maxMessages);
+    let slice = _chat.slice(start, end).map((msg, i) => ({ msg, index: start + i }));
     if (filterSystem) {
-        slice = slice.filter(m => !m?.is_system && m?.extra?.type !== 'narrator');
+        slice = slice.filter(({ msg }) => !msg?.is_system && msg?.extra?.type !== 'narrator');
     }
     const lines = [];
     let total = 0;
     for (let i = slice.length - 1; i >= 0; i--) {
-        const msg = slice[i];
+        const { msg, index } = slice[i];
         const name = msg?.name || (msg?.is_user ? 'User' : 'Assistant');
-        let text = String(msg?.mes || '').trim();
+        let text = heard && !heard(index) ? '' : String(msg?.mes || '').trim();
         if (strip) text = stripNonNarrative(text, { preserveOffScreen, stripAffordances });
         if (!text) {
             if (preserveSlots) lines.push('');
             continue;
         }
-        const line = `${name}: ${text}`;
+        const line = `${label?.(index) ?? ''}${name}: ${text}`;
         if (total + line.length > maxChars) break;
         lines.push(line);
         total += line.length + 1;

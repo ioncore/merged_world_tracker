@@ -93,6 +93,9 @@ export function getStableHistoryEnd(chat = getChat()) {
  * @param {boolean} [opts.preserveOffScreen=true] — when stripping, keep Off-Screen
  *   Events module blocks (the actor/witness-sealed log). Consumers without
  *   partition rules for that block (Knowledge) must pass false.
+ * @param {((index: number) => boolean)|null} [opts.heard] — leave out the messages
+ *   for which this is false (see knowledge/witness.js)
+ * @param {((index: number) => string)|null} [opts.label] — text in front of each line
  * @returns {string} newline-separated "Name: text" lines, oldest-first
  */
 export function getRecentMessages(options = {}) {
@@ -111,6 +114,8 @@ export function getRecentMessageLines({
     excludeLast = 0,
     stableHistory = false,
     preserveSlots = false,
+    heard = null,
+    label = null,
 } = {}) {
     const chat = getChat();
     // Skip the trailing messages that may still be in flight (swiped, edited,
@@ -118,22 +123,23 @@ export function getRecentMessageLines({
     // turns. Defaults to 0; stable-history tracker helpers use
     // getStableHistoryEnd() instead.
     const end = stableHistory ? getStableHistoryEnd(chat) : Math.max(0, chat.length - excludeLast);
-    let slice = chat.slice(Math.max(0, end - maxMessages), end);
+    const start = Math.max(0, end - maxMessages);
+    let slice = chat.slice(start, end).map((msg, i) => ({ msg, index: start + i }));
     if (filterSystem) {
-        slice = slice.filter(m => !m?.is_system && m?.extra?.type !== 'narrator');
+        slice = slice.filter(({ msg }) => !msg?.is_system && msg?.extra?.type !== 'narrator');
     }
     const lines = [];
     let total = 0;
     for (let i = slice.length - 1; i >= 0; i--) {
-        const msg = slice[i];
+        const { msg, index } = slice[i];
         const name = msg?.name || (msg?.is_user ? 'User' : 'Assistant');
-        let text = String(msg?.mes || '').trim();
+        let text = heard && !heard(index) ? '' : String(msg?.mes || '').trim();
         if (strip) text = stripNonNarrative(text, { preserveOffScreen, stripAffordances });
         if (!text) {
             if (preserveSlots) lines.push('');
             continue;
         }
-        const line = `${name}: ${text}`;
+        const line = `${label?.(index) ?? ''}${name}: ${text}`;
         if (total + line.length > maxChars) break;
         lines.push(line);
         total += line.length + 1;

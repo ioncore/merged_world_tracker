@@ -94,7 +94,7 @@ describe('Module 3 review — regression probes', () => {
     test('enrichment preserves growth-owned personality but still allows canon updates', async () => {
         let forwarded;
         const c = { hasValidSettings: () => true, loadEntryContent: async () => 'Existing dossier',
-            stripRelationshipBlock: x => x, getRecentMessageLines: () => ['Recent scene'], createKnowledgeWindow,
+            stripRelationshipBlock: x => x, getHeardMessageLines: () => ['Recent scene'], createKnowledgeWindow,
             getWorldStateFactual: () => '', getLatestChronicleEntry: () => '',
             DOSSIER_ENRICH_PROMPT: '', ktFetchFromApi: async () => '{}', normaliseOutput: x => x,
             parseJsonLenient: () => ({ fields: { canon_lock: 'Replaced canon', personality: 'Replaced profile' } }),

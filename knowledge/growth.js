@@ -50,6 +50,7 @@ import { fitGrowthEvidenceRequest } from './growth_view_budget.js';
 import { fitGrowthWindow, dropGrowthOptionalContext } from './growth_batch_budget.js';
 import { getSettings } from './settings.js';
 import { obsSeq } from './evidence.js';
+import { witnessFor } from './witness.js';
 // Part 6 (§7.4) pause guard for the Growth profiler's direct entry points.
 // Direct import (not the barrel) so the REAL pause singleton is read even under
 // the test barrel→stub alias — the same rule knowledge/index.js applies to its
@@ -164,10 +165,11 @@ export function looksTruncated(text) {
  * @returns {string|null} formatted messages, or null if the chat is empty
  */
 export function getIndexedMessages(count = EVIDENCE_MESSAGE_WINDOW) {
-    return getIndexedMessageWindow(count)?.text ?? null;
+    return getIndexedMessageWindow(null, count)?.text ?? null;
 }
 
-function getIndexedMessageWindow(count = EVIDENCE_MESSAGE_WINDOW, variants = true) {
+// With a name, in a group chat, only what that NPC heard (witness.js). The cursor moves past the rest.
+function getIndexedMessageWindow(npc, count = EVIDENCE_MESSAGE_WINDOW, variants = true, heard = npc ? witnessFor(npc) : null) {
     const chat = getChat();
     if (!chat || !chat.length) return null;
 
@@ -178,7 +180,7 @@ function getIndexedMessageWindow(count = EVIDENCE_MESSAGE_WINDOW, variants = tru
     const lines = [];
     for (let i = startIdx; i < end; i++) {
         const msg = chat[i];
-        if (!msg || !msg.mes || msg.is_system) continue;
+        if (!msg || !msg.mes || msg.is_system || (heard && !heard(i))) continue;
         // Skip ILS summary messages — they contain paraphrased text, not
         // verbatim quotes. Extracting "verbatim" quotes from them would create
         // receipts that pass verification (findQuoteMatch matches them against
@@ -203,7 +205,7 @@ function getIndexedMessageWindow(count = EVIDENCE_MESSAGE_WINDOW, variants = tru
     }
     const result = { text: lines.join('\n'), cursor, count: end - startIdx, boundary: chat[cursor.index] };
     if (variants && getSettings().contextLimit > 0) {
-        result.windows = Array.from({ length: result.count }, (_, i) => getIndexedMessageWindow(i + 1, false));
+        result.windows = Array.from({ length: result.count }, (_, i) => getIndexedMessageWindow(npc, i + 1, false, heard));
     } else if (variants && cursor.index >= 0) cursor.identity = getOrCreateReceiptIdentity(chat[cursor.index]);
     return result;
 }
@@ -277,7 +279,7 @@ function parseEvidenceReply(cleaned, op) {
  * @param {number|null} uid — lorebook UID (for loading existing context)
  * @returns {Promise<Array<{category:string, claim:string, quote:string, msgIdx:number}>>}
  */
-export async function captureEvidence(name, uid, captureWindow = getIndexedMessageWindow()) {
+export async function captureEvidence(name, uid, captureWindow = getIndexedMessageWindow(name)) {
     if (!hasValidSettings()) throw new Error('No API connection configured.');
     const scopeBefore = captureScope();
 
@@ -757,7 +759,7 @@ export async function runCaptureOnly(name) {
     // next press (and continuous capture) only process the delta going forward.
     //
     // Step 1: capture fresh evidence
-    const captureWindow = getIndexedMessageWindow();
+    const captureWindow = getIndexedMessageWindow(name);
     const observations = await captureEvidence(name, uid, captureWindow);
     if (!scopeStillCurrent(scopeBefore).ok) throw new Error('Chat changed during capture — result discarded.');
     if (observations.length === 0 && !hasEvidenceFile(name)) {
@@ -1029,7 +1031,7 @@ function getEligibleChatEnd(chat = getChat() || []) {
  * @param {number} sinceTs — the watermark (only messages newer than this)
  * @returns {{text:string, maxTs:number, count:number}|null}
  */
-function buildDeltaWindow(sinceTs, maxMessages = DELTA_MAX_MESSAGES, minMessages = DELTA_MIN_MESSAGES, sinceCursor = null, stampIdentity = true) {
+function buildDeltaWindow(sinceTs, maxMessages = DELTA_MAX_MESSAGES, minMessages = DELTA_MIN_MESSAGES, sinceCursor = null, stampIdentity = true, heard = null) {
     const chat = getChat();
     if (!chat || !chat.length) return null;
 
@@ -1080,6 +1082,7 @@ function buildDeltaWindow(sinceTs, maxMessages = DELTA_MAX_MESSAGES, minMessages
             maxTs = ts;
             lastIndex = idx;
         }
+        if (heard && !heard(idx)) continue;
         const name = msg.is_user ? (msg.name || 'User') : (msg.name || 'Assistant');
         // preserveOffScreen:false — sealed off-screen log stays out of Knowledge.
         const text = stripNonNarrative(msg.mes, { preserveOffScreen: false }).trim();
@@ -1137,7 +1140,8 @@ export async function runContinuousCapture(name, opts = {}) {
     if (uid === null || uid === undefined) return null;
 
     const sinceTs = getCaptureWatermark(name);
-    let delta = buildDeltaWindow(sinceTs, opts.maxMessages, opts.minMessages, getCaptureCursor(name));
+    const heard = witnessFor(name);
+    let delta = buildDeltaWindow(sinceTs, opts.maxMessages, opts.minMessages, getCaptureCursor(name), true, heard);
     if (!delta) return null;
     if (!delta.text) {
         if (!setCaptureWatermark(name, delta.maxTs, delta.lastIndex, delta.lastIdentity)) throw new Error('Evidence cursor could not be saved.');
@@ -1177,7 +1181,7 @@ export async function runContinuousCapture(name, opts = {}) {
     ].filter(Boolean).join('\n');
 
     if (getSettings().contextLimit > 0) {
-        const windows = Array.from({ length: delta.windowCount }, (_, i) => buildDeltaWindow(sinceTs, i + 1, 1, getCaptureCursor(name), false));
+        const windows = Array.from({ length: delta.windowCount }, (_, i) => buildDeltaWindow(sinceTs, i + 1, 1, getCaptureCursor(name), false, heard));
         const count = await fitGrowthWindow(GROWTH_EVIDENCE_PROMPT, delta.windowCount,
             n => buildContent(windows[n - 1]?.text || ''),
             { dropContext: () => dropGrowthOptionalContext(context),
@@ -1442,6 +1446,7 @@ export async function runIlsBackfillCapture(name, opts = {}) {
     // stripping still advances the watermark. Otherwise the next run re-
     // selects the same batch, strips it to nothing again, and Catch Up's
     // phase 1 sees no watermark movement — a permanent hard stop (item 6 fix).
+    const heard = witnessFor(name);
     const formatWindow = entries => {
     const lines = [];
     let maxTs = backfillWm ?? 0;
@@ -1451,7 +1456,7 @@ export async function runIlsBackfillCapture(name, opts = {}) {
         // quotable in them.
         if (entry.ts > maxTs) maxTs = entry.ts;
         const msg = entry.msg;
-        if (!msg || !msg.mes || msg.is_system) continue;
+        if (!msg || !msg.mes || msg.is_system || (heard && !heard(entry.idx))) continue;
         const name2 = msg.is_user ? (msg.name || 'User') : (msg.name || 'Assistant');
         // preserveOffScreen:false — sealed off-screen log stays out of Knowledge.
         const text = stripNonNarrative(msg.mes, { preserveOffScreen: false }).trim();

@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **👥 A group member's own dossier is always in their prompt.** It used to need
   its keyword in the last few messages, which rarely name the next speaker in
   full. The saved entry keeps its own activation setting.
+- **👥 Notes are written only from what the NPC heard.** Needs the Harbinger
+  Director extension, which knows who was there for each message
+  (`globalThis.harbingerWitness.people()`); without it nothing changes.
+  Requests about one NPC (Interiority in strict mode, dossier updates, growth)
+  leave out the messages they missed. The Knowledge scan covers several NPCs,
+  so each message carries a number and who was present, every fact must name its
+  message, and facts from unheard messages are dropped. Relationship extraction
+  and the other Interiority modes get the labels only. A new plan that quotes an
+  unheard message is refused.
 
 ### Fixed
 

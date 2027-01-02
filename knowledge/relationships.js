@@ -14,8 +14,9 @@ import {
 import { getRegistry, getRegistryEntry, getAllNpcNames } from './registry.js';
 import { getLorebookName } from './scope.js';
 import { readField, writeField } from './store.js';
-import { getRecentMessageLines, normaliseOutput, parseJsonLenient, captureScope, assertSameScope } from '../core/index.js';
+import { getRecentMessageLines, getStableHistoryEnd, normaliseOutput, parseJsonLenient, captureScope, assertSameScope } from '../core/index.js';
 import { createKnowledgeWindow } from './input_budget.js';
+import { PRESENT_RULE, presentLabeler } from './witness.js';
 import { getSettings, hasValidSettings } from './settings.js';
 import { RELATIONSHIP_EXTRACT_SYSTEM_PROMPT, RELATIONSHIP_EXTRACT_RESPONSE, buildRetryReminder } from './prompts.js';
 import { assertResponseShape, retryReasonFor } from './response_shape.js';
@@ -894,7 +895,10 @@ export async function runRelationshipExtract({ trigger = null } = {}) {
     // evidence window, and `preserveOffScreen: false` opts the sealed log out
     // of the strip exception — the same policy as every other Knowledge call
     // site (see core/strip.js).
-    const messageLines = getRecentMessageLines({ maxMessages: 50, stableHistory: true, strip: true, preserveOffScreen: false, preserveSlots: true,
+    const windowEnd = getStableHistoryEnd();
+    const label = presentLabeler(Math.max(0, windowEnd - 50), windowEnd);
+    const systemPrompt = RELATIONSHIP_EXTRACT_SYSTEM_PROMPT + (label ? `\n${PRESENT_RULE}` : '');
+    const messageLines = getRecentMessageLines({ maxMessages: 50, label, stableHistory: true, strip: true, preserveOffScreen: false, preserveSlots: true,
         ...(getSettings().contextLimit > 0 ? { maxChars: Infinity } : {}) });
     if (!messageLines.some(Boolean)) throw new Error('No recent messages to scan for relationships.');
     const window = createKnowledgeWindow(messageLines, {}, { trigger, cadence: getSettings().relationshipAutoExtractEveryN });
@@ -916,11 +920,11 @@ export async function runRelationshipExtract({ trigger = null } = {}) {
     let lastErr = null;
     let lastPreview = '';
     for (let attempt = 1; attempt <= 2; attempt++) {
-        const content = await window.fit(RELATIONSHIP_EXTRACT_SYSTEM_PROMPT, messages => {
+        const content = await window.fit(systemPrompt, messages => {
             const base = buildContent(messages);
             return attempt === 1 ? base : `${base}\n\n${buildRetryReminder(retryReasonFor(lastErr), RELATIONSHIP_EXTRACT_RESPONSE)}`;
         });
-        const raw = await ktFetchFromApi(RELATIONSHIP_EXTRACT_SYSTEM_PROMPT, content, { trigger, windowFit: window.metadata() });
+        const raw = await ktFetchFromApi(systemPrompt, content, { trigger, windowFit: window.metadata() });
         // KNOWLEDGE-04: Assert scope BEFORE applying, not just in the caller.
         // applyExtractedRelationships writes through writeField(getLorebookName(),
         // …), and getLorebookName() resolves per chat/character under non-global

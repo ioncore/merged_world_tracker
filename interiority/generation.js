@@ -9,7 +9,7 @@
  */
 
 import {
-    getChatMeta, getContextSafe, getRecentMessages, getUserNames,
+    getChat, getChatMeta, getContextSafe, getRecentMessages, getUserNames,
     resolveApiCall, normaliseOutput, parseJsonLenient,
     getCurrentWorldStateScene, wholePhraseRegex,
     assertSameScope, isCancellation,
@@ -18,6 +18,7 @@ import {
 import { quoteMatchesMessage } from '../core/quote_match.js';
 import { getGroupSpeaker } from '../core/group_speaker.js';
 import { groupNpcName } from './group_names.js';
+import { PRESENT_RULE, presentLabeler, witnessFor } from '../knowledge/witness.js';
 import { REGISTRY_KEY } from '../knowledge/state.js';
 // Static, unlike the registry ACCESSORS below (which stay dynamic so the
 // interiority module does not pull the knowledge store into its load path).
@@ -632,8 +633,11 @@ async function _runCall(roster, {
         : await assembleNpcBlocks(roster, virtuallyActiveIds);
     const windowSize = Math.max(1, settings.messageWindow || 8);
 
-    // Get stripped recent messages
-    const recentMessages = getStrippedRecentMessages(windowSize);
+    // Get stripped recent messages. In a group chat, a request about one NPC
+    // holds only what they heard; a shared one says for each line who did.
+    const heard = roster.length === 1 ? witnessFor(roster[0]) : null;
+    const present = heard ? null : presentLabeler(...messageWindowRange(windowSize));
+    const recentMessages = getStrippedRecentMessages(windowSize, { heard, label: present });
     if (!recentMessages) {
         console.warn(`[MWT:Interiority] No recent messages to process (${label}).`);
         return null;
@@ -661,6 +665,7 @@ async function _runCall(roster, {
             includeIntentions: wantIntentions,
         });
     }
+    if (present) systemPrompt += `\n\n${PRESENT_RULE}`;
 
     // Lifecycle plan Tier 1 item 4: attach this call to the in-flight
     // generation capture (inert unless one began). `kind` marks whether THIS
@@ -964,12 +969,22 @@ export async function runStrictCalls(roster, virtuallyActiveIds = [], { trigger 
     const allNpcs = [];
     const intentionsEvaluatedRoster = [];
     const systemPrompt = buildSystemPrompt({ thoughts: wantThoughts, intentions: wantIntentions });
+    const elsewhere = [];
 
     for (const name of roster) {
+        // In a group chat, each NPC's request holds only what they heard. Who
+        // heard nothing has nothing to react to: no request, and their open
+        // plans simply stay open.
+        const heard = witnessFor(name);
+        const heardMessages = heard ? getStrippedRecentMessages(windowSize, { heard }) : recentMessages;
+        if (!heardMessages) {
+            elsewhere.push(name);
+            continue;
+        }
         const npcBlocks = await assembleNpcBlocks([name], virtuallyActiveIds);
         const userContent = buildUserContent({
             npcBlocks,
-            recentMessages,
+            recentMessages: heardMessages,
             worldTime,
             playerName,
             includeIntentions: wantIntentions,
@@ -1005,6 +1020,12 @@ export async function runStrictCalls(roster, virtuallyActiveIds = [], { trigger 
         }
     }
 
+    if (elsewhere.length > 0) {
+        console.log(`[MWT:Interiority] No request for ${elsewhere.join(', ')} — not there for the last ${windowSize} messages.`);
+        if (elsewhere.length === roster.length) {
+            globalThis.toastr?.info(`${elsewhere.join(', ')}: not there for the last ${windowSize} messages, so there is nothing to plan from.`, 'Interiority');
+        }
+    }
     return { npcs: allNpcs, intentionsEvaluatedRoster };
 }
 
@@ -1831,8 +1852,15 @@ export async function validateAndApply(result, roster, msgIdx, scopeToken, preTu
         if (Array.isArray(npcResult.new_intentions)) {
             // Recomputed here (not threaded through the call chain): the window
             // is the same one the call saw — scope was asserted above — and an
-            // empty window fails open in judgeIntentionEvidence.
-            const evidenceWindow = getStrippedRecentMessages(Math.max(1, settings.messageWindow || 8));
+            // empty window fails open in judgeIntentionEvidence. In a group chat
+            // a quote from a message that this NPC did not hear is no evidence.
+            const windowSize = Math.max(1, settings.messageWindow || 8);
+            const heard = witnessFor(name);
+            const evidenceWindow = getStrippedRecentMessages(windowSize, { heard });
+            if (heard && !evidenceWindow) {
+                console.log(`[MWT:Interiority] ${name}: new intentions ignored — not there for the last ${windowSize} messages.`);
+                continue;
+            }
             for (const ni of npcResult.new_intentions) {
                 if (!ni) continue;
                 const action = String(ni.action || '').trim();
@@ -2037,16 +2065,24 @@ function isBoilerplate(thought) {
  * via the `strip` option.
  *
  * @param {number} windowSize
+ * @param {object} [witness] — `heard` / `label`, see knowledge/witness.js
  * @returns {string}
  */
-function getStrippedRecentMessages(windowSize) {
+function getStrippedRecentMessages(windowSize, witness = {}) {
     return getRecentMessages({
+        ...witness,
         maxMessages: windowSize,
         maxChars: 100000,
         filterSystem: true,
         strip: true,
         stripAffordances: true,
     }) || '';
+}
+
+/** The chat indices that getStrippedRecentMessages() reads; the end is exclusive. */
+function messageWindowRange(windowSize) {
+    const end = getChat().length;
+    return [Math.max(0, end - windowSize), end];
 }
 
 /**

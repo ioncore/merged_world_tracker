@@ -40,6 +40,7 @@ import { validateHistoryRecords } from '../schema/secondary.js';
 // Part 7 diagnostics wiring: direct import (not the barrel) so the REAL
 // schema-event surface is used even under the test barrel→stub alias.
 import { recordSchemaEvent, schemaEventForSeverity } from '../core/schema_status.js';
+import { heardFacts, PRESENT_RULE, presentLabeler, withFactSources, witnessFor } from './witness.js';
 import { measureKnowledgeInput, assertKnowledgeInputBudget, addKnowledgeOverflowHint, createKnowledgeWindow } from './input_budget.js';
 import { captureScope, scopeStillCurrent } from '../core/scope.js';
 
@@ -360,15 +361,27 @@ export function getRecentMessages(count = 50) {
 }
 
 // Empty/system slots retain the original window's slot-based cadence minimum.
-export function getRecentMessageLines(count = 50) {
+export function getRecentMessageLines(count = 50, { heard = null, label = null } = {}) {
     const chat = getChat();
     const end = getStableHistoryEnd(chat);
-    return (chat || []).slice(Math.max(0, end - count), end).map(m => {
-        if (!m.mes || m.is_system) return '';
+    const start = Math.max(0, end - count);
+    return (chat || []).slice(start, end).map((m, i) => {
+        if (!m.mes || m.is_system || (heard && !heard(start + i))) return '';
         const name = m.is_user ? (m.name || 'User') : (m.name || 'Assistant');
         const text = stripNonNarrative(m.mes, { preserveOffScreen: false });
-        return `${name}: ${text}`;
+        return `${label?.(start + i) ?? ''}${name}: ${text}`;
     });
+}
+
+/** The same window for a request about one NPC: in a group chat, only what they heard (witness.js). */
+function getHeardMessageLines(name) {
+    const heard = witnessFor(name);
+    const lines = getRecentMessageLines(50, { heard });
+    if (!lines.some(Boolean)) {
+        throw new Error(heard && getRecentMessageLines().some(Boolean)
+            ? `${name} did not hear any of the recent messages.` : 'No recent messages.');
+    }
+    return lines;
 }
 
 // ─── API fetch (delegates to shared core) ────────────────────────────────────
@@ -1556,7 +1569,10 @@ export async function runScan({ trigger = null } = {}) {
     const dossierMode = settings.dossierMode === true;
     const registry = getRegistry();
     const knownNames = Object.keys(registry).filter(name => registry[name].uid !== null && registry[name].uid !== undefined);
-    const messageLines = getRecentMessageLines();
+    // One request for everybody, so in a group chat each line has a number and says who heard it.
+    const windowEnd = getStableHistoryEnd();
+    const label = presentLabeler(Math.max(0, windowEnd - 50), windowEnd, { numbered: true });
+    const messageLines = getRecentMessageLines(50, { label });
     const worldState = getWorldStateFactual();
     const chronicle = getLatestChronicleEntry();
     if (!messageLines.some(Boolean)) throw new Error('No recent messages to scan.');
@@ -1603,7 +1619,8 @@ export async function runScan({ trigger = null } = {}) {
     // The cast rule is composed into the SYSTEM prompt rather than added as a
     // user-turn note — the rule it replaces is categorical, and a contradicting
     // note in the user turn loses to it. See buildScanSystemPrompt.
-    const systemPrompt = buildScanSystemPrompt({ dossier: dossierMode, trackMainCharAsNpc: trackMain });
+    const scanPrompt = buildScanSystemPrompt({ dossier: dossierMode, trackMainCharAsNpc: trackMain });
+    const systemPrompt = label ? `${withFactSources(scanPrompt)}\n${PRESENT_RULE}` : scanPrompt;
 
     // Attempt the scan up to two times. If the first response fails to parse
     // (typically because it was truncated by max_tokens) or parses with the
@@ -1625,12 +1642,25 @@ export async function runScan({ trigger = null } = {}) {
             assertResponseShape(result, SCAN_RESPONSE, { op: 'scan', attempt });
             const playerSet = new Set([...playerNames].map(n => n.toLowerCase()));
             const notPlayer = (entry) => entry && entry.name && !playerSet.has(String(entry.name).toLowerCase());
+            // The label is only a request. The message that a fact comes from can be checked.
+            const from = windowEnd - window.metadata().messagesUsed;
+            const withoutUnheard = (entry) => {
+                const checked = { ...entry };
+                for (const key of label ? ['new_knowledge', 'initial_knowledge'] : []) {
+                    if (!Array.isArray(entry[key])) continue;
+                    checked[key] = heardFacts(entry.name, entry[key], from, windowEnd);
+                    const dropped = entry[key].length - checked[key].length;
+                    if (dropped) console.log(`[MWT:Knowledge] Scan: ${dropped} fact(s) dropped, ${entry.name} did not hear them.`);
+                }
+                return checked;
+            };
+            const list = (entries) => (Array.isArray(entries) ? entries.filter(notPlayer).map(withoutUnheard) : []);
             return {
                 ...window.metadata(), dossierMode,
-                new_minor: Array.isArray(result.new_minor) ? result.new_minor.filter(notPlayer) : [],
-                new_major: Array.isArray(result.new_major) ? result.new_major.filter(notPlayer) : [],
-                update_minor: Array.isArray(result.update_minor) ? result.update_minor.filter(notPlayer) : [],
-                update_major: Array.isArray(result.update_major) ? result.update_major.filter(notPlayer) : [],
+                new_minor: list(result.new_minor),
+                new_major: list(result.new_major),
+                update_minor: list(result.update_minor),
+                update_major: list(result.update_major),
             };
         } catch (err) {
             lastErr = err;
@@ -1673,9 +1703,8 @@ export async function runNpcUpdate(name, uid) {
     const rawContent = await loadEntryContent(uid, name);
     if (!rawContent) throw new Error(`Could not load entry for "${name}".`);
     const currentContent = stripRelationshipBlock(rawContent);
-    const messageLines = getRecentMessageLines();
+    const messageLines = getHeardMessageLines(name);
     const worldState = getWorldStateFactual();
-    if (!messageLines.some(Boolean)) throw new Error('No recent messages.');
     const window = createKnowledgeWindow(messageLines, { worldState }, {});
     const buildContent = (recentMessages, context) => [`<entity>${name}</entity>`, `<current_entry>\n${currentContent}\n</current_entry>`, '', context.worldState ? `<world_state>\n${context.worldState}\n</world_state>` : '', '', '<recent_messages>', recentMessages, '</recent_messages>', '', '='.repeat(60), `Identify new info about ${name}. ${NPC_UPDATE_RESPONSE.reminder}`].filter(Boolean).join('\n');
     // Use the dossier update prompt when the existing entry is a dossier, or
@@ -1776,10 +1805,9 @@ export async function runNpcEnrich(name, uid) {
     const rawContent = await loadEntryContent(uid, name);
     if (!rawContent) throw new Error(`Could not load entry for "${name}".`);
     const currentContent = stripRelationshipBlock(rawContent);
-    const messageLines = getRecentMessageLines(50);
+    const messageLines = getHeardMessageLines(name);
     const worldState = getWorldStateFactual();
     const chronicle = getLatestChronicleEntry();
-    if (!messageLines.some(Boolean)) throw new Error('No recent messages.');
     const window = createKnowledgeWindow(messageLines, { worldState, chronicle }, {});
 
     const buildContent = (recentMessages, context) => [
@@ -1937,9 +1965,8 @@ export async function runDossierFieldRefresh(name, uid, fieldKeys) {
     if (requested.length === 0) {
         throw new Error('No refreshable dossier fields selected (canon lock is manual-only; personality belongs to 🌱 Growth when a profile exists).');
     }
-    const messageLines = getRecentMessageLines();
+    const messageLines = getHeardMessageLines(name);
     const worldState = getWorldStateFactual();
-    if (!messageLines.some(Boolean)) throw new Error('No recent messages.');
     const window = createKnowledgeWindow(messageLines, { worldState }, {});
     // Show the model the exact text it is re-deriving — null marks fields the
     // entry doesn't carry yet (the refresh may fill them).
